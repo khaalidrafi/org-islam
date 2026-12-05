@@ -189,39 +189,43 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
 (ert-deftest org-islam-read-date-analyze-hijri-absolute ()
   "The built-in analysis reads hY-M-D as the Gregorian equivalent."
   (org-islam-test--with-fixed-maghrib "18:00"
-    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+    (let ((def (org-islam-test--time "2026-06-17 12:00"))
+          (defdecode (decode-time (org-islam-test--time "2026-06-17 12:00"))))
       ;; The Gregorian read first: every read sets the flag, so the
       ;; assert must follow the HIJRI read, not a later Gregorian one.
-      (should (equal (org-read-date-analyze "2026-11-24" def def)
-                     (org-read-date-analyze "h1448-6-13" def def)))
+      (should (equal (org-read-date-analyze "2026-11-24" def defdecode)
+                     (org-read-date-analyze "h1448-6-13" def defdecode)))
       (should org-islam--last-read-hijri))))
 
 (ert-deftest org-islam-read-date-analyze-gregorian-untouched ()
   "A Gregorian answer passes through with the flag down."
   (org-islam-test--with-fixed-maghrib "18:00"
-    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
-      (org-read-date-analyze "2026-11-24" def def)
+    (let ((def (org-islam-test--time "2026-06-17 12:00"))
+          (defdecode (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      (org-read-date-analyze "2026-11-24" def defdecode)
       (should-not org-islam--last-read-hijri))))
 
 (ert-deftest org-islam-read-date-analyze-hijri-arabic-digits ()
   "Arabic-Indic digits parse exactly like Western ones."
   (org-islam-test--with-fixed-maghrib "18:00"
-    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+    (let ((def (org-islam-test--time "2026-06-17 12:00"))
+          (defdecode (decode-time (org-islam-test--time "2026-06-17 12:00"))))
       (should (equal (org-islam-test--ymd
-                      (org-read-date-analyze "h١٤٤٨-٦-١٣" def def))
+                      (org-read-date-analyze "h١٤٤٨-٦-١٣" def defdecode))
                      '(24 11 2026))))))
 
 (ert-deftest org-islam-read-date-analyze-hijri-evening-time ()
   "A time at or after maghrib stores the previous Gregorian day."
   (org-islam-test--with-fixed-maghrib "18:00"
-    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+    (let ((def (org-islam-test--time "2026-06-17 12:00"))
+          (defdecode (decode-time (org-islam-test--time "2026-06-17 12:00"))))
       ;; 20:15 is after the fixed 18:00 maghrib of the 24th.
       (should (equal (org-islam-test--ymd
-                      (org-read-date-analyze "h1448-6-13 20:15" def def))
+                      (org-read-date-analyze "h1448-6-13 20:15" def defdecode))
                      '(23 11 2026)))
       ;; 09:15 is before it: the daytime date, unchanged.
       (should (equal (org-islam-test--ymd
-                      (org-read-date-analyze "h1448-6-13 09:15" def def))
+                      (org-read-date-analyze "h1448-6-13 09:15" def defdecode))
                      '(24 11 2026))))))
 
 (ert-deftest org-islam-read-date-analyze-h-today-after-maghrib ()
@@ -229,9 +233,10 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
   (org-islam-test--with-fixed-maghrib "18:00"
     (cl-letf (((symbol-function 'current-time)
                (lambda () (org-islam-test--time "2026-06-17 19:00"))))
-      (let ((def (decode-time (org-islam-test--time "2026-06-17 19:00"))))
+      (let ((def (org-islam-test--time "2026-06-17 19:00"))
+            (defdecode (decode-time (org-islam-test--time "2026-06-17 19:00"))))
         (should (equal (org-islam-test--ymd
-                        (org-read-date-analyze "h" def def))
+                        (org-read-date-analyze "h" def defdecode))
                        '(18 6 2026)))))))
 
 (ert-deftest org-islam-read-date-analyze-h-relative-month ()
@@ -239,12 +244,13 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
   (org-islam-test--with-fixed-maghrib "18:00"
     (cl-letf (((symbol-function 'current-time)
                (lambda () (org-islam-test--time "2026-06-17 12:00"))))
-      (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      (let ((def (org-islam-test--time "2026-06-17 12:00"))
+          (defdecode (decode-time (org-islam-test--time "2026-06-17 12:00"))))
         ;; 1 Muharram 1448 + 1 Hijri month = 1 Safar 1448: the
         ;; Gregorian answer is that day's daytime.
         (let ((safar1 (org-islam-hijri-to-gregorian '(2 1 1448))))
           (should (equal (org-islam-test--ymd
-                          (org-read-date-analyze "h+1m" def def))
+                          (org-read-date-analyze "h+1m" def defdecode))
                          (list (calendar-extract-day safar1)
                                (calendar-extract-month safar1)
                                (calendar-extract-year safar1)))))))))
@@ -252,11 +258,12 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
 (ert-deftest org-islam-read-date-analyze-h-relative-to-default ()
   "h++1m shifts by one Hijri month from the DEFAULT date."
   (org-islam-test--with-fixed-maghrib "18:00"
-    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+    (let ((def (org-islam-test--time "2026-06-17 12:00"))
+          (defdecode (decode-time (org-islam-test--time "2026-06-17 12:00"))))
       ;; Default is 1 Muharram 1448 (2026-06-17): +1 Hijri month lands
       ;; on the Gregorian daytime of 1 Safar 1448.
       (should (equal (org-islam-test--ymd
-                      (org-read-date-analyze "h++1m" def def))
+                      (org-read-date-analyze "h++1m" def defdecode))
                      (org-islam-test--ymd
                       (org-read-date-analyze
                        (format "%04d-%02d-%02d"
@@ -266,7 +273,7 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
                                 (org-islam-hijri-to-gregorian '(2 1 1448)))
                                (calendar-extract-day
                                 (org-islam-hijri-to-gregorian '(2 1 1448))))
-                       def def)))))))
+                       def defdecode)))))))
 
 (ert-deftest org-islam-insert-timestamp-marks-hijri-read ()
   "A timestamp inserted after Hijri input is marked Hijri."
