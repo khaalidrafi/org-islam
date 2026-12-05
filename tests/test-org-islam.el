@@ -190,8 +190,10 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
   "The built-in analysis reads hY-M-D as the Gregorian equivalent."
   (org-islam-test--with-fixed-maghrib "18:00"
     (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
-      (should (equal (org-read-date-analyze "h1448-6-13" def def)
-                     (org-read-date-analyze "2026-11-24" def def)))
+      ;; The Gregorian read first: every read sets the flag, so the
+      ;; assert must follow the HIJRI read, not a later Gregorian one.
+      (should (equal (org-read-date-analyze "2026-11-24" def def)
+                     (org-read-date-analyze "h1448-6-13" def def)))
       (should org-islam--last-read-hijri))))
 
 (ert-deftest org-islam-read-date-analyze-gregorian-untouched ()

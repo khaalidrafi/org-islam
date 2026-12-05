@@ -654,7 +654,10 @@ The rest after the `h' must be empty, `.', or start with a digit
 every other Gregorian answer stay Gregorian."
   (and (stringp ans)
        (string-match "\\`[ \t]*[hH][ \t]*" ans)
-       (string-match-p "\\`[ \t]*[.0-9٠-٩+-]" (substring ans (match-end 0)))))
+       (let ((rest (substring ans (match-end 0))))
+         ;; The rest may be empty (plain `h'): today's Hijri date.
+         (or (string= rest "")
+             (string-match-p "\\`[ \t]*[.0-9٠-٩+-]" rest)))))
 
 (defun org-islam--hijri-input-to-gregorian-string (ans def)
   "Translate Hijri prompt answer ANS into a Gregorian prompt answer.
