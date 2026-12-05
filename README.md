@@ -35,7 +35,12 @@ maghrib day boundary and Arabic timestamp rendering.
 
 - **Hijri-aware editing.** `S-<right>`/`S-<left>` on a marked timestamp
   move it by *Hijri* months with day clamping (Ramadan 30 + 1 month =
-  Shawwal 29); `S-<up>`/`S-<down>` and `C-c .` preserve the marker.
+  Shawwal 29); `S-<up>`/`S-<down>` and `C-c .` preserve the marker,
+  and repeaters advance month/year in Hijri space.
+
+- **Hijri input rides the built-in date prompt.** There is no parallel
+  prompt: every reader in Org accepts Hijri input exactly the way it
+  accepts Gregorian input (see below).
 
 - **Conversions build on `cal-islam.el`.** `org-islam-date-correction`
   shifts the arithmetic calendar to match local moonsighting or an
@@ -57,21 +62,45 @@ For accurate maghrib times, set your location (also used by Awqat and
       calendar-longitude 39.83)
 ```
 
+## Hijri input (the built-in date prompt)
+
+`C-c .`, `C-c !`, `C-c C-s`, `C-c C-d`, capture prompts and agenda
+schedule/deadline commands all read dates through `org-read-date` --
+and every one of them accepts Hijri input: prefix the answer with
+`h`.
+
+| Answer        | Meaning                                            |
+|---------------|----------------------------------------------------|
+| `h` or `h.`   | today's Hijri date (maghrib aware)                 |
+| `h HH:MM`     | today's Hijri date at that time                     |
+| `hD`          | day D of the current Hijri month                   |
+| `hM-D`        | in the current Hijri year                           |
+| `hY-M-D`      | the absolute Hijri date                             |
+| `h+N[dwm]`    | N units from today's Hijri date (`m`/`y` in Hijri space) |
+| `h++N[dwm]`   | relative to the default date, like Org's `++`      |
+
+Arabic-Indic digits are welcome, separators are `-`, `/`, `.`
+(no spaces: a space starts the trailing text), and a trailing ` HH:MM`
+is kept for the built-in analysis
+(`C-c .` `h1448-6-13` inserts `<2026-11-24 Hijri>`, the 13th of
+Jumada al-Akhirah 1448).
+
+A trailing time at or after maghrib stores the *previous* Gregorian
+day (the evening belongs to that Islamic day), mirroring the overlay
+rule in reverse. Timestamps inserted from Hijri input are marked
+Hijri automatically; `(org-schedule nil "h1448-6-13")` works too,
+for Lisp callers.
+
 ## Keys (prefix `C-c i`)
 
 | Key       | Action                                                    |
 |-----------|-----------------------------------------------------------|
-| `C-c i .` | Insert a Hijri timestamp (C-u: with time, C-u C-u: inactive) |
-| `C-c i !` | Insert an inactive Hijri timestamp                        |
-| `C-c i s` | SCHEDULE the entry at a Hijri date                        |
-| `C-c i d` | DEADLINE at a Hijri date                                  |
 | `C-c i c` | Toggle the Hijri marker on the timestamp at point         |
 | `C-c i t` | Toggle Hijri overlays in this buffer                      |
 | `C-c i h` | Echo today's Hijri date (maghrib aware)                   |
 
-Hijri date input accepts `Y-M-D`, `M-D` (current year), `D` (current
-month), or `RET` for today, with `-`, `/`, `.` or spaces as separators
-and Arabic-Indic digits.
+Hijri input itself needs no keys: the built-in commands above read
+it directly.
 
 ## Agenda and calendar
 
@@ -98,9 +127,10 @@ and Arabic-Indic digits.
 
 ## Known limitations
 
-- Repeaters (`+1m`) are evaluated by Org in Gregorian space. Hijri
-  month arithmetic is available through interactive `S-<arrow>`
-  editing.
+- The repeater cookie keeps Org's dwmy notation (`+1m`); on a marked
+  timestamp it is advanced in Hijri space, but the letter stays
+  Gregorian-looking. Diary sexp timestamps (`<%%(...)>`) are not
+  Hijri-aware; plain marked timestamps are the supported form.
 - `cal-islam.el` implements the arithmetic (tabular) Islamic calendar;
   use `org-islam-date-correction` or the custom converter functions to
   match an official calendar.

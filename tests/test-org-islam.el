@@ -11,6 +11,7 @@
 ;;; Code:
 
 (require 'ert)
+(require 'cl-lib)
 (require 'org)
 (require 'org-islam)
 
@@ -168,6 +169,126 @@ when maghrib is fixed at 18:00 (the evening belongs to tomorrow)."
     (goto-char (point-min))
     (org-islam-fontify-hijri-timestamps (point-max))
     (should-not (next-single-property-change (point-min) 'display))))
+
+;;; ------------------------------------------- Hijri prompt input
+
+(defun org-islam-test--ymd (final)
+  "Extract (DAY MONTH YEAR) from an `org-read-date-analyze' result."
+  (list (nth 3 final) (nth 4 final) (nth 5 final)))
+
+(ert-deftest org-islam-hijri-input-p ()
+  "`h'-prefixed answers are Hijri input; Gregorian ones are not."
+  (should (org-islam--hijri-input-p "h"))
+  (should (org-islam--hijri-input-p "h1448-6-13"))
+  (should (org-islam--hijri-input-p "H 20:15"))
+  (should-not (org-islam--hijri-input-p "2026-11-24"))
+  (should-not (org-islam--hijri-input-p "feb 15"))
+  (should-not (org-islam--hijri-input-p "+1m"))
+  (should-not (org-islam--hijri-input-p "Fri")))
+
+(ert-deftest org-islam-read-date-analyze-hijri-absolute ()
+  "The built-in analysis reads hY-M-D as the Gregorian equivalent."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      (should (equal (org-read-date-analyze "h1448-6-13" def def)
+                     (org-read-date-analyze "2026-11-24" def def)))
+      (should org-islam--last-read-hijri))))
+
+(ert-deftest org-islam-read-date-analyze-gregorian-untouched ()
+  "A Gregorian answer passes through with the flag down."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      (org-read-date-analyze "2026-11-24" def def)
+      (should-not org-islam--last-read-hijri))))
+
+(ert-deftest org-islam-read-date-analyze-hijri-arabic-digits ()
+  "Arabic-Indic digits parse exactly like Western ones."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      (should (equal (org-islam-test--ymd
+                      (org-read-date-analyze "h١٤٤٨-٦-١٣" def def))
+                     '(24 11 2026))))))
+
+(ert-deftest org-islam-read-date-analyze-hijri-evening-time ()
+  "A time at or after maghrib stores the previous Gregorian day."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      ;; 20:15 is after the fixed 18:00 maghrib of the 24th.
+      (should (equal (org-islam-test--ymd
+                      (org-read-date-analyze "h1448-6-13 20:15" def def))
+                     '(23 11 2026)))
+      ;; 09:15 is before it: the daytime date, unchanged.
+      (should (equal (org-islam-test--ymd
+                      (org-read-date-analyze "h1448-6-13 09:15" def def))
+                     '(24 11 2026))))))
+
+(ert-deftest org-islam-read-date-analyze-h-today-after-maghrib ()
+  "After maghrib, plain `h' reads as the NEXT Gregorian daytime."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (cl-letf (((symbol-function 'current-time)
+               (lambda () (org-islam-test--time "2026-06-17 19:00"))))
+      (let ((def (decode-time (org-islam-test--time "2026-06-17 19:00"))))
+        (should (equal (org-islam-test--ymd
+                        (org-read-date-analyze "h" def def))
+                       '(18 6 2026)))))))
+
+(ert-deftest org-islam-read-date-analyze-h-relative-month ()
+  "h+1m shifts by one HIJRI month from today's Hijri date."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (cl-letf (((symbol-function 'current-time)
+               (lambda () (org-islam-test--time "2026-06-17 12:00"))))
+      (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+        ;; 1 Muharram 1448 + 1 Hijri month = 1 Safar 1448: the
+        ;; Gregorian answer is that day's daytime.
+        (let ((safar1 (org-islam-hijri-to-gregorian '(2 1 1448))))
+          (should (equal (org-islam-test--ymd
+                          (org-read-date-analyze "h+1m" def def))
+                         (list (calendar-extract-day safar1)
+                               (calendar-extract-month safar1)
+                               (calendar-extract-year safar1)))))))))
+
+(ert-deftest org-islam-read-date-analyze-h-relative-to-default ()
+  "h++1m shifts by one Hijri month from the DEFAULT date."
+  (org-islam-test--with-fixed-maghrib "18:00"
+    (let ((def (decode-time (org-islam-test--time "2026-06-17 12:00"))))
+      ;; Default is 1 Muharram 1448 (2026-06-17): +1 Hijri month lands
+      ;; on the Gregorian daytime of 1 Safar 1448.
+      (should (equal (org-islam-test--ymd
+                      (org-read-date-analyze "h++1m" def def))
+                     (org-islam-test--ymd
+                      (org-read-date-analyze
+                       (format "%04d-%02d-%02d"
+                               (calendar-extract-year
+                                (org-islam-hijri-to-gregorian '(2 1 1448)))
+                               (calendar-extract-month
+                                (org-islam-hijri-to-gregorian '(2 1 1448)))
+                               (calendar-extract-day
+                                (org-islam-hijri-to-gregorian '(2 1 1448))))
+                       def def)))))))
+
+(ert-deftest org-islam-insert-timestamp-marks-hijri-read ()
+  "A timestamp inserted after Hijri input is marked Hijri."
+  (with-temp-buffer
+    (org-mode)
+    (insert "* heading\n")
+    (setq org-islam--last-read-hijri t)
+    (funcall (if (fboundp 'org-insert-timestamp)
+                 #'org-insert-timestamp #'org-insert-time-stamp)
+             (org-islam-test--time "2026-06-17 12:00"))
+    (should (string-match-p "<2026-06-17 Hijri>" (buffer-string)))
+    (should-not org-islam--last-read-hijri)))
+
+(ert-deftest org-islam-insert-timestamp-gregorian-unmarked ()
+  "A timestamp from a Gregorian read stays Gregorian."
+  (with-temp-buffer
+    (org-mode)
+    (insert "* heading\n")
+    (setq org-islam--last-read-hijri nil)
+    (funcall (if (fboundp 'org-insert-timestamp)
+                 #'org-insert-timestamp #'org-insert-time-stamp)
+             (org-islam-test--time "2026-06-17 12:00"))
+    (should-not (string-match-p "Hijri" (buffer-string)))
+    (should (string-match-p "Wed" (buffer-string)))))
 
 ;;; ------------------------------------------------------- month change
 

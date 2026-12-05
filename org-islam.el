@@ -60,11 +60,32 @@
 ;;    `org-islam-maghrib-hook' so anything showing the current Hijri
 ;;    date (agenda, modeline, echoes) can refresh.
 ;;
-;; 4. Editing stays Hijri-aware: `S-<right>'/`S-<left>' on a Hijri
-;;    timestamp move it by *Hijri* months (with day clamping, e.g.
-;;    Ramadan 30 + 1 month = Shawwal 29), and `S-<up>'/`S-<down>'
-;;    keep the marker intact.  `C-c .' on a Hijri timestamp re-marks
-;;    the edited timestamp.
+;; 4. INPUT rides the BUILT-IN date prompt: every reader in Org
+;;    (`org-timestamp' on C-c ., `org-schedule' on C-c C-s,
+;;    `org-deadline' on C-c C-d, capture prompts, agenda commands,
+;;    and the Lisp arguments `org-schedule'/`org-deadline' pass to
+;;    `org-read-date-analyze') accepts Hijri input exactly the way
+;;    it accepts Gregorian input -- prefix the answer with `h':
+;;
+;;        h            today's Hijri date (maghrib aware)
+;;        hD           day D of the current Hijri month
+;;        hM-D         in the current Hijri year
+;;        hY-M-D       the absolute Hijri date
+;;        h+N[dwm]     N units from today (m/y in Hijri space)
+;;        h++N[...]    relative to the default date, like Org's ++
+;;
+;;    Arabic-Indic digits are welcome, a trailing " HH:MM" is kept
+;;    for the built-in analysis, and a time at or after maghrib
+;;    stores the *previous* Gregorian day (the evening belongs to
+;;    that Islamic day), mirroring the overlay rule in reverse.
+;;    A timestamp inserted from Hijri input is marked Hijri
+;;    automatically.  Editing stays Hijri-aware too:
+;;    `S-<right>'/`S-<left>' on a marked timestamp move it by *Hijri*
+;;    months (with day clamping, e.g. Ramadan 30 + 1 month = Shawwal
+;;    29), `S-<up>'/`S-<down>' keep the marker intact, and repeaters
+;;    advance month/year in Hijri space (Org advances them through
+;;    `org-timestamp-change', which is Hijri-aware here).  `C-c .'
+;;    on a Hijri timestamp re-marks the edited timestamp.
 ;;
 ;; 5. Conversions build on `cal-islam.el' (the arithmetic/tabular
 ;;    Islamic calendar).  `org-islam-date-correction' shifts the
@@ -74,25 +95,29 @@
 ;;    `org-islam-hijri-from-absolute-function' and
 ;;    `org-islam-absolute-from-hijri-function'.
 ;;
-;; Known limitation: repeaters (`+1m') are evaluated by Org in
-;; Gregorian space.  Hijri month arithmetic is available through the
-;; interactive S-<arrow> editing described above.
+;; Known limitation: the repeater cookie itself keeps Org's dwmy
+;; notation (`+1m'); on a marked timestamp it is ADVANCED in Hijri
+;; space (above), but the letter stays Gregorian-looking.  Org's
+;; diary sexp timestamps (`<%%(...)>' are not Hijri-aware either --
+;; plain marked timestamps are the supported form.
 ;;
 ;; Quick start:
 ;;
 ;;    (require 'org-islam)
 ;;    (global-org-islam-mode 1)
 ;;
-;; Then in any Org buffer (keymap prefix `C-c i'):
+;; Then in any Org buffer, the BUILT-IN commands accept Hijri input
+;; (`h'-prefixed answers in the date prompt), and the keymap prefix
+;; `C-c i' carries the rest:
 ;;
-;;    C-c i .   insert a Hijri timestamp
-;;              (C-u: also a time of day; C-u C-u: inactive)
-;;    C-c i !   insert an inactive Hijri timestamp (C-u: with time)
-;;    C-c i s   SCHEDULE the entry at a Hijri date
-;;    C-c i d   set a DEADLINE at a Hijri date
-;;    C-c i c   toggle the Hijri marker on the timestamp at point
-;;    C-c i t   toggle Hijri overlays in this buffer
-;;    C-c i h   echo today's Hijri date (maghrib aware)
+;;    C-c . h1448-6-13 RET   insert a Hijri timestamp (C-c ! inactive;
+;;                          append " 20:15" for a time of day)
+;;    C-c C-s h RET          SCHEDULE at today's Hijri date
+;;    C-c C-d h+1w RET       DEADLINE a Hijri week out
+;;    C-c i c                toggle the Hijri marker on the timestamp
+;;                          at point
+;;    C-c i t                toggle Hijri overlays in this buffer
+;;    C-c i h                echo today's Hijri date (maghrib aware)
 ;;
 ;; In the calendar buffer: `M-x org-islam-calendar-show-hijri' echoes
 ;; the Hijri date under point, `M-x
@@ -572,130 +597,212 @@ EXTRA is appended after the tag (e.g. \" 20:15\" or \" 20:15 +1w\")."
           (or extra "")
           (if active ">" "]")))
 
-(defun org-islam-read-hijri-date (&optional with-time)
-  "Read a Hijri date from the minibuffer.
-Accepts \"Y-M-D\", \"M-D\" (current Hijri year), \"D\" (current Hijri
-month), or empty for today's Hijri date (maghrib aware).  Digits may
-be Arabic-Indic.  Separators may be `-', `/', `.' or spaces.
-When WITH-TIME is non-nil, also read a time of day \"HH:MM\".
-Return (MONTH DAY YEAR HOUR MINUTE); HOUR and MINUTE are nil unless
-WITH-TIME was given."
-  (let* ((today (org-islam-hijri-today))
-         (default (org-islam-format-hijri today))
-         (ans (read-from-minibuffer
-               (format "Hijri date [Y-M-D, RET = %s]: " default)))
-         (parts (split-string
-                 (org-islam-to-western-digits (string-trim ans))
-                 "[-/. \t]+" t))
-         month day year hour minute)
-    (pcase parts
-      (`() (setq month (nth 0 today) day (nth 1 today) year (nth 2 today)))
-      (`(,d) (setq month (nth 0 today) day (string-to-number d)
-                   year (nth 2 today)))
-      (`(,m ,d) (setq month (string-to-number m) day (string-to-number d)
-                      year (nth 2 today)))
-      (`(,y ,m ,d) (setq year (string-to-number y)
-                         month (string-to-number m)
-                         day (string-to-number d)))
-      (_ (user-error "Cannot parse Hijri date: %s" ans)))
-    (unless (and (natnump month) (<= 1 month 12))
-      (user-error "Hijri month must be 1-12"))
+
+;; INPUT rides the BUILT-IN date prompt (Owner order, Discord
+;; 2026-12-05: Hijri timestamp support is based on built-in Org
+;; features and works the same way as the Gregorian calendar, except
+;; for the Hijri-specific quirks).  Every date Org ever reads flows
+;; through `org-read-date-analyze' -- `org-timestamp' (C-c .),
+;; `org-schedule' (C-c C-s), `org-deadline' (C-c C-d), capture
+;; prompts, agenda commands, and the string arguments
+;; `org-add-planning-info' analyzes -- so ONE advice there gives
+;; every one of them Hijri input, with the whole built-in analysis
+;; (trailing times, ranges, history, the calendar popup) still doing
+;; the work.  No parallel prompt, no parallel commands.
+
+(defvar org-islam--last-read-hijri nil
+  "Non-nil while the date prompt's last answer was Hijri input.
+Set on every `org-read-date-analyze' call by
+`org-islam--read-date-analyze-advice', consumed (and cleared) by
+`org-islam--insert-timestamp-advice' when the timestamp built from
+that answer is inserted, and cleared before every command, so a
+stale answer can never mark an unrelated timestamp.")
+
+(defun org-islam--clear-read-flag ()
+  "Forget the Hijri read flag (called before every command)."
+  (setq org-islam--last-read-hijri nil))
+
+(defun org-islam--read-date-advice (fn &rest args)
+  "Around advice for `org-read-date' (FN, with ARGS).
+Every read starts clean; if the answer is Hijri input, the
+`org-read-date-analyze' advice sets the flag again on the very
+same read, so it is accurate when the prompt returns."
+  (setq org-islam--last-read-hijri nil)
+  (apply fn args))
+
+(defun org-islam--shift-hijri (hijri n what)
+  "Shift HIJRI (MONTH DAY YEAR) by N units of WHAT (`month' or `year').
+The arithmetic happens in Hijri space; the day is clamped to the
+target month's last day (Ramadan 30 + 1 month = Shawwal 29, exactly
+what the marked-timestamp editing does)."
+  (let ((month (nth 0 hijri)) (day (nth 1 hijri)) (year (nth 2 hijri)))
+    (if (eq what 'year)
+        (setq year (+ year n))
+      (let ((total (+ (1- month) n)))
+        (setq month (1+ (mod total 12))
+              year (+ year (floor total 12)))))
     (unless (org-islam-hijri-year-valid-p year)
-      (user-error "Hijri year must be positive"))
-    (let ((last (org-islam-last-day-of-hijri-month month year)))
-      (unless (and (natnump day) (<= 1 day last))
-        (user-error "Hijri day must be 1-%d in %s %d"
-                    last (org-islam-hijri-month-name month 'translit) year)))
-    (when with-time
-      (let ((t-ans (read-from-minibuffer
-                    "Time of day [HH:MM, RET = none]: ")))
-        (when (string-match
-               "\\`[ \t]*\\([0-9٠-٩]\\{1,2\\}\\)[:.]\\([0-9٠-٩]\\{2\\}\\)[ \t]*\\'"
-               t-ans)
-          (setq hour (string-to-number
-                      (org-islam-to-western-digits (match-string 1 t-ans)))
-                minute (string-to-number
-                        (org-islam-to-western-digits
-                         (match-string 2 t-ans))))
-          (unless (and (natnump hour) (<= hour 23)
-                       (natnump minute) (<= minute 59))
-            (user-error "Time must be HH:MM")))))
-    (list month day year hour minute)))
+      (user-error "Resulting Hijri year must be positive"))
+    (list month
+          (min day (org-islam-last-day-of-hijri-month month year))
+          year)))
 
-(defun org-islam-timestamp (arg)
-  "Insert a Hijri timestamp at point.
-The date is read as a Hijri date (see `org-islam-read-hijri-date').
-An active timestamp is inserted by default.  With one
-\\[universal-argument] also prompt for a time of day; with two, insert
-an inactive timestamp instead."
-  (interactive "P")
-  (let* ((num (prefix-numeric-value arg))
-         (with-time (memq num '(4 64)))
-         (inactive (memq num '(16 64)))
-         (h (org-islam-read-hijri-date with-time))
-         (g (org-islam-hijri-to-gregorian
-             (list (nth 0 h) (nth 1 h) (nth 2 h))))
-         (extra (and (nth 3 h)
-                     (format " %02d:%02d" (nth 3 h) (nth 4 h)))))
-    (insert (org-islam--make-ts-string g (not inactive) extra))))
+(defun org-islam--hijri-input-p (ans)
+  "Non-nil if ANS is `h'-prefixed Hijri input for the date prompt.
+The rest after the `h' must be empty, `.', or start with a digit
+(Western or Arabic-Indic) or a sign, so English month names and
+every other Gregorian answer stay Gregorian."
+  (and (stringp ans)
+       (string-match "\\`[ \t]*[hH][ \t]*" ans)
+       (string-match-p "\\`[ \t]*[.0-9٠-٩+-]" (substring ans (match-end 0)))))
 
-(defun org-islam-timestamp-inactive (arg)
-  "Insert an inactive Hijri timestamp at point.
-With one \\[universal-argument], also prompt for a time of day."
-  (interactive "P")
-  (org-islam-timestamp (if (>= (prefix-numeric-value arg) 4) 64 16)))
+(defun org-islam--hijri-input-to-gregorian-string (ans def)
+  "Translate Hijri prompt answer ANS into a Gregorian prompt answer.
+DEF is the default time `org-read-date-analyze' received (the base
+of Org's `++' relative answers).  Return the rewritten answer -- a
+Gregorian ISO date with the trailing text (a time like \" 20:15\")
+kept for the built-in analysis to handle, exactly like a Gregorian
+answer -- or nil when ANS is not Hijri input.
 
-(defun org-islam--remark-planning (keyword)
-  "Put the Hijri tag on the KEYWORD (SCHEDULED/DEADLINE) ts of this entry."
-  (org-with-wide-buffer
-   (org-back-to-heading t)
-   (let ((end (save-excursion (org-end-of-subtree) (point)))
-         (rx (concat keyword ": *\\(<" org-islam--date-core
-                     "\\([^>\n]*\\)>\\)")))
-     (when (re-search-forward rx end t)
-       (org-islam--replace-ts (match-beginning 1) (match-end 1)
-                              (org-islam--mark-string
-                               (match-string 1)))))))
+Grammar (Arabic-Indic digits welcome, separators - / .):
 
-(defun org-islam-schedule (&optional remove)
-  "Schedule the entry at a Hijri date.
-The Hijri date is converted to Gregorian and passed to
-`org-schedule', then the inserted timestamp is marked as Hijri.
-With prefix REMOVE, remove the scheduling like `\\[org-schedule]'."
-  (interactive "P")
-  (if remove
-      (org-schedule t)
-    (let* ((h (org-islam-read-hijri-date t))
-           (g (org-islam-hijri-to-gregorian
-               (list (nth 0 h) (nth 1 h) (nth 2 h))))
-           (iso (format "%04d-%02d-%02d"
-                        (calendar-extract-year g)
-                        (calendar-extract-month g)
-                        (calendar-extract-day g)))
-           (time (and (nth 3 h)
-                      (format " %02d:%02d" (nth 3 h) (nth 4 h)))))
-      (org-schedule nil (concat iso time))
-      (org-islam--remark-planning "SCHEDULED"))))
+  h  or  h.            today's Hijri date (maghrib aware)
+  h HH:MM              today's Hijri date at that time
+  hD                   day D of the current Hijri month
+  hM-D                 in the current Hijri year
+  hY-M-D               the absolute Hijri date
+  h+N[dwm] / h-N[...]  N units from today's Hijri date; m/y
+                       arithmetic happens in Hijri space, d/w are
+                       the same days in both calendars
+  h++N[...] / h--N[...]  relative to DEF's Hijri date instead
 
-(defun org-islam-deadline (&optional remove)
-  "Set a deadline for the entry at a Hijri date.
-The Hijri date is converted to Gregorian and passed to
-`org-deadline', then the inserted timestamp is marked as Hijri.
-With prefix REMOVE, remove the deadline like `\\[org-deadline]'."
-  (interactive "P")
-  (if remove
-      (org-deadline t)
-    (let* ((h (org-islam-read-hijri-date t))
-           (g (org-islam-hijri-to-gregorian
-               (list (nth 0 h) (nth 1 h) (nth 2 h))))
-           (iso (format "%04d-%02d-%02d"
-                        (calendar-extract-year g)
-                        (calendar-extract-month g)
-                        (calendar-extract-day g)))
-           (time (and (nth 3 h)
-                      (format " %02d:%02d" (nth 3 h) (nth 4 h)))))
-      (org-deadline nil (concat iso time))
-      (org-islam--remark-planning "DEADLINE"))))
+A trailing time at or after maghrib stores the *previous*
+Gregorian day -- the evening belongs to that Hijri date's Islamic
+day, mirroring `org-islam-maghrib-aware-display' in reverse."
+  (when (org-islam--hijri-input-p ans)
+    (let ((rest (org-islam-to-western-digits
+                 (substring ans (match-end 0))))
+          (today-h (org-islam-hijri-today))
+          remainder gdate)
+      (cond
+       ;; "h" / "h." -- today's Hijri date.
+       ((string-match "\\`[ \t]*\\.?[ \t]*\\'" rest)
+        (setq gdate (org-islam-hijri-to-gregorian today-h)))
+       ;; Time only: "h 20:15" -- today's Hijri date at that time.
+       ((string-match "\\`[ \t]*\\([0-9]+\\)[:.]\\([0-9]+\\)[ \t]*\\'" rest)
+        (setq remainder (concat " " (match-string 1 rest) ":"
+                                 (match-string 2 rest))
+              gdate (org-islam-hijri-to-gregorian today-h)))
+       ;; Relative: h+N[dmwy] from today's Hijri, h++N from DEF's.
+       ((string-match "\\`[ \t]*\\(\\++\\|-+\\)\\([0-9]+\\)[ \t]*\\([dmwyDMWY]?\\)" rest)
+        (let* ((defaultp (and def (= (length (match-string 1 rest)) 2)))
+               (n (string-to-number (match-string 2 rest)))
+               (unit (downcase (or (match-string 3 rest) "d")))
+               (base-g (if defaultp
+                           (calendar-gregorian-from-absolute
+                            (time-to-days def))
+                         ;; Today's Hijri day's Gregorian daytime,
+                         ;; which after maghrib is already tomorrow.
+                         (org-islam-hijri-to-gregorian today-h))))
+          (setq remainder (substring rest (match-end 0)))
+          (setq gdate
+                (if (member unit '("m" "y"))
+                    (org-islam-hijri-to-gregorian
+                     (org-islam--shift-hijri
+                      (org-islam-gregorian-to-hijri base-g)
+                      n (if (equal unit "m") 'month 'year)))
+                  ;; d/w are the same days in both calendars.
+                  (calendar-gregorian-from-absolute
+                   (+ (calendar-absolute-from-gregorian base-g)
+                      (* n (if (equal unit "w") 7 1))))))))
+       ;; Absolute Hijri date: hY-M-D / hM-D / hD (separators
+       ;; - / . only: a SPACE belongs to the trailing text, so the
+       ;; built-in analysis keeps seeing a time like " 20:15").
+       ((string-match "\\`[ \t]*\\([0-9]+\\)\\(?:[-/.]+\\([0-9]+\\)\\)?\\(?:[-/.]+\\([0-9]+\\)\\)?"
+                      rest)
+        (let ((p1 (match-string 1 rest))
+              (p2 (match-string 2 rest))
+              (p3 (match-string 3 rest)))
+          (setq remainder (substring rest (match-end 0)))
+          (let ((month (cond (p3 (string-to-number p2))
+                             (p2 (string-to-number p1))
+                             (t (nth 0 today-h))))
+                (day (cond (p3 (string-to-number p3))
+                           (p2 (string-to-number p2))
+                           (t (string-to-number p1))))
+                (year (cond (p3 (string-to-number p1))
+                            (p2 (nth 2 today-h))
+                            (t (nth 2 today-h)))))
+            (unless (and (natnump month) (<= 1 month 12))
+              (user-error "Hijri month must be 1-12"))
+            (unless (org-islam-hijri-year-valid-p year)
+              (user-error "Hijri year must be positive"))
+            (let ((last (org-islam-last-day-of-hijri-month month year)))
+              (unless (and (natnump day) (<= 1 day last))
+                (user-error "Hijri day must be 1-%d in %s %d"
+                            last
+                            (org-islam-hijri-month-name month 'translit)
+                            year)))
+            (setq gdate (org-islam-hijri-to-gregorian
+                         (list month day year))))))
+       (t (user-error "Cannot parse Hijri date: %s" ans)))
+      ;; A trailing time at or after maghrib belongs to the evening
+      ;; of the PREVIOUS Gregorian day: the inverse of the overlay
+      ;; rule, so what is stored displays as the intended Hijri date.
+      (when (and remainder
+                 (string-match "\\([0-9]+\\)[:.]\\([0-9]+\\)" remainder))
+        (let ((hour (string-to-number (match-string 1 remainder)))
+              (minute (string-to-number (match-string 2 remainder))))
+          (when (>= (+ hour (/ minute 60.0))
+                    (org-islam-maghrib-hour gdate))
+            (setq gdate
+                  (calendar-gregorian-from-absolute
+                   (1- (calendar-absolute-from-gregorian gdate)))))))
+      (format "%04d-%02d-%02d%s"
+              (calendar-extract-year gdate)
+              (calendar-extract-month gdate)
+              (calendar-extract-day gdate)
+              (or remainder "")))))
+
+(defun org-islam--read-date-analyze-advice (fn ans def defdecode)
+  "Around advice for `org-read-date-analyze' (FN): Hijri input.
+An `h'-prefixed answer ANS is translated to its Gregorian ISO
+equivalent before the built-in analysis runs, so every reader in
+Org accepts Hijri input exactly the way it accepts Gregorian
+input, and the whole built-in analysis (trailing times, history,
+future preference, representable-range fixes) still applies.  The
+flag `org-islam--last-read-hijri' records the Hijri answer for
+`org-islam--insert-timestamp-advice'."
+  (let ((g (org-islam--hijri-input-to-gregorian-string ans def)))
+    (setq org-islam--last-read-hijri (and g t))
+    (funcall fn (or g ans) def defdecode)))
+
+(defun org-islam--insert-timestamp-advice
+    (fn time &optional with-hm inactive pre post extra)
+  "Around advice for `org-insert-timestamp' (FN): Hijri marking.
+`org-insert-timestamp' is the single insertion funnel of
+`org-timestamp' (C-c .), `org-schedule' (C-c C-s) and
+`org-deadline' (C-c C-d), so when the date prompt answer behind
+this insertion was Hijri input, the inserted timestamp gets the
+Hijri marker here -- the storage stays the ordinary Gregorian
+timestamp Org wrote, only the day-name slot is replaced, exactly
+like `org-islam-toggle-timestamp' does by hand."
+  (prog1 (funcall fn time with-hm inactive pre post extra)
+    (when org-islam--last-read-hijri
+      (when (derived-mode-p 'org-mode)
+        (save-excursion (org-islam--remark-after-edit)))
+      (setq org-islam--last-read-hijri nil))))
+
+(add-hook 'pre-command-hook #'org-islam--clear-read-flag)
+(advice-add 'org-read-date :around #'org-islam--read-date-advice)
+(advice-add 'org-read-date-analyze :around
+            #'org-islam--read-date-analyze-advice)
+;; Org >= 9.7 renamed `org-insert-time-stamp' to `org-insert-timestamp'
+;; (the old name stays as an alias); Org 9.4-9.6 has only the old
+;; name.  Advise whichever name exists -- the callers use it.
+(dolist (fn '(org-insert-timestamp org-insert-time-stamp))
+  (when (fboundp fn)
+    (advice-add fn :around #'org-islam--insert-timestamp-advice)))
 
 (defun org-islam-toggle-timestamp ()
   "Toggle the Hijri marker on the Org timestamp at point."
@@ -741,29 +848,22 @@ Hijri timestamp."
 (defun org-islam--hijri-change (n what)
   "Change the Hijri timestamp at point by N units of WHAT.
 WHAT is `month' or `year'.  The change happens in Hijri space with
-day clamping; the stored Gregorian date and the tag are rewritten."
+day clamping (`org-islam--shift-hijri', the same arithmetic the
+date prompt uses); the stored Gregorian date and the tag are
+rewritten, and point lands back on the date part."
   (let ((bounds (org-islam--ts-bounds)))
     (unless bounds (user-error "Not at a Hijri timestamp"))
     (pcase-let ((`(,gdate ,_hour _minute ,extra _active)
                  (org-islam--ts-parts
                   (buffer-substring (car bounds) (cdr bounds)))))
-      (let* ((h (org-islam-gregorian-to-hijri gdate))
-             (hmonth (nth 0 h)) (hday (nth 1 h)) (hyear (nth 2 h)))
-        (if (eq what 'year)
-            (setq hyear (+ hyear n))
-          (let ((total (+ (1- hmonth) n)))
-            (setq hmonth (1+ (mod total 12))
-                  hyear (+ hyear (floor total 12)))))
-        (unless (org-islam-hijri-year-valid-p hyear)
-          (user-error "Resulting Hijri year must be positive"))
-        (let* ((last (org-islam-last-day-of-hijri-month hmonth hyear))
-               (day (min hday last))
-               (g (org-islam-hijri-to-gregorian (list hmonth day hyear))))
-          (org-islam--replace-ts
-           (car bounds) (cdr bounds)
-           (org-islam--make-ts-string
-            g (eq (char-after (car bounds)) ?<) extra))
-          (goto-char (+ (car bounds) 11)))))))
+      (let ((g (org-islam-hijri-to-gregorian
+                (org-islam--shift-hijri
+                 (org-islam-gregorian-to-hijri gdate) n what))))
+        (org-islam--replace-ts
+         (car bounds) (cdr bounds)
+         (org-islam--make-ts-string
+          g (eq (char-after (car bounds)) ?<) extra))
+        (goto-char (+ (car bounds) 11))))))
 
 (defun org-islam--remark-after-edit ()
   "Re-mark the timestamp nearest point after Org rewrote it.
@@ -928,22 +1028,21 @@ mode added its function to that hook (Org itself only runs it during
 
 (defvar org-islam-mode-map
   (let ((map (make-sparse-keymap)))
-    (define-key map (kbd "C-c i .") #'org-islam-timestamp)
-    (define-key map (kbd "C-c i !") #'org-islam-timestamp-inactive)
-    (define-key map (kbd "C-c i s") #'org-islam-schedule)
-    (define-key map (kbd "C-c i d") #'org-islam-deadline)
     (define-key map (kbd "C-c i c") #'org-islam-toggle-timestamp)
     (define-key map (kbd "C-c i t") #'org-islam-toggle-overlays)
     (define-key map (kbd "C-c i h") #'org-islam-echo-hijri-today)
     map)
-  "Keymap for `org-islam-mode'.  Prefix `C-c i'.")
+  "Keymap for `org-islam-mode'.  Prefix `C-c i'.
+Hijri INPUT needs no keys of its own: the built-in date prompt
+(`C-c .', `C-c C-s', `C-c C-d', capture, agenda) accepts the
+`h'-prefixed answers of `org-islam--hijri-input-to-gregorian-string'.")
 
 ;;;###autoload
 (define-minor-mode org-islam-mode
   "Minor mode for Islamic (Hijri) calendar support in Org buffers.
-Adds Arabic-script overlays for Hijri timestamps, Hijri input
-commands on the `C-c i' prefix, and Hijri-aware timestamp editing.
-Use `global-org-islam-mode' to turn it on in every Org buffer."
+Adds Arabic-script overlays for Hijri timestamps, Hijri input in
+the built-in date prompt, and Hijri-aware timestamp editing.  Use
+`global-org-islam-mode' to turn it on in every Org buffer."
   :group 'org-islam
   :keymap org-islam-mode-map
   (if org-islam-mode
